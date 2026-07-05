@@ -108,6 +108,4 @@ RepoVeritas relates to recent work on sufficiency verification in LLM grounding 
 }
 ```
 
-## License
 
-*Choose a license before publishing — e.g. CC BY 4.0 for the data and MIT for the code. Add a `LICENSE` file (GitHub can generate one for you).*
