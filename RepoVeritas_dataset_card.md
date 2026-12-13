@@ -158,7 +158,7 @@ The released benchmark is the result of two pruning stages applied to the locked
 ```
 
 - The **locked gold** (`labels_v1_locked.jsonl`) holds **389 rows** — the complete annotated pool, including all mutation candidates.
-- The evidence-bound splitter prunes **11 rows**: **6 failed-flip items** (mutation candidates whose claim could not be cleanly flipped, so they remained synthetic *supported* near-duplicates of a real item) and **5 duplicate-evidence items** (3 commits sharing an identical diff, plus the 2 mutations derived from those commits). These 11 are retained with a `_drop_reason` in `dropped_audit.jsonl`. The result is the **378-row** export input.
+- The evidence-bound splitter prunes **11 rows**: **6 failed-flip items** (mutation candidates whose claim could not be cleanly flipped, so they remained synthetic *supported* near-duplicates of a real item) and **5 duplicate-evidence items** (3 commits sharing an identical diff, plus the 2 mutations derived from those commits). The internal `dropped_audit.jsonl` records these 11 rows with a `_drop_reason`. That file is outside the public release. The result is the **378-row** export input.
 - The export harness then excludes the **84 `reject_out_of_scope`** items (retained in `rejects_audit.jsonl`), leaving the **294-item benchmark**.
 
 So the manifest's `total_in = 378` is the **post-pruning** count, not the locked-file count; the 389 → 378 difference is the 11 deliberately-pruned rows above, not a discrepancy. Note these are two *distinct* exclusions in two files: the **11** are mechanical pruning (`dropped_audit.jsonl`), the **84** are semantic out-of-scope rejects (`rejects_audit.jsonl`).
@@ -169,12 +169,12 @@ The export manifest records the input file **SHA256 `c1b42db7f11f7a3c6c01e69ffab
 
 ## Baseline results
 
-See `RepoVeritas_results.md`. In brief, on the 207-item test split: the majority floor reaches 0.643 accuracy with **0.000 insufficient-F1**; the Qwen2.5-Instruct family climbs from **0.000** (0.5B) to **0.438** (7B) insufficient-F1 while supported-F1 stays near ~0.78; and **Claude Opus 4.8**, the frontier ceiling, reaches **0.657** insufficient-F1 against **0.923** supported-F1. The abstention gap therefore **persists at the frontier** — Opus nearly solves the supported and contradicted classes but recovers only 52% of insufficient items, declaring a verdict on the rest. The gap is task-intrinsic, and at small scale it is invisible to accuracy (which collapses onto the majority class).
+The [test results](RepoVeritas_results.md) show why the benchmark reports separate class scores. Always predicting *supported* gives 0.643 accuracy and zero insufficient-F1. In the Opus run, 23 of 44 insufficient items were identified. The 21 definite verdicts account for 47.7% of that class. The results are specific to the tested models and prompt.
 
 ## Citation and contact
 
-Author: dataset author (independent research). *Related work and citations — including the sufficiency-verification line this benchmark connects to — to be added by the author. [PLACEHOLDER]*
+Joseph Chames · Independent research · [Citation](README.md#citation) · [Project issues](https://github.com/Hc1012/RepoVeritas/issues)
 
-## Limitations recap (one line)
+## Limitations
 
-A narrow, honest, Python-only v1 whose value is a cleanly-measured *insufficient* class; its contradicted class is mostly synthetic-but-disclosed, its class balance is supported-heavy, and its inter-rater reliability is κ = 0.80 overall (0.775 on the insufficient class).
+Only Python is covered. Most contradictions were constructed, the labels are imbalanced and the second rater reviewed a stratified subset of 60 examples. Public labels limit the use of this release as a future blind test.

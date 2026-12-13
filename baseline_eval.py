@@ -14,12 +14,13 @@ Model-agnostic: you supply a `model_fn(prompt:str) -> str` that returns raw mode
 Adapters for real models (fill in your key / model id) are at the bottom: Anthropic, OpenAI, HF-local.
 
 Usage:
-  python baseline_eval.py --public release_v1/test_public.jsonl --gold release_v1/test_gold.jsonl --model majority
+  python baseline_eval.py --public test_public.jsonl --gold test_gold_labels.jsonl --model majority
   python baseline_eval.py ... --model anthropic:claude-3-5-sonnet-latest
   python baseline_eval.py ... --model hf:Qwen/Qwen2.5-7B-Instruct
-  optional few-shot:  --fewshot 4 --dev release_v1/dev_gold.jsonl
+  optional few-shot:  --fewshot 4 --dev dev_gold_labels.jsonl --dev-public dev_public.jsonl
 """
-import json, re, argparse, random, os
+import json, re, argparse, random
+from pathlib import Path
 from collections import defaultdict, Counter
 
 LABELS = ["supported", "contradicted", "insufficient"]
@@ -42,17 +43,40 @@ Label: <supported|contradicted|insufficient>"""
 
 
 def load_public(p):
-    return [json.loads(l) for l in open(p) if l.strip()]
+    with open(p, encoding="utf-8-sig") as src:
+        return [json.loads(line) for line in src if line.strip()]
 
 
 def load_gold(p):
-    g = {}
-    for l in open(p):
-        if not l.strip():
-            continue
-        r = json.loads(l)
-        g[r["public_id"]] = {"label": r["label"], "task_family": r["task_family"]}
-    return g
+    gold = {}
+    for row in load_public(p):
+        key = row["public_id"]
+        if key in gold or row["label"] not in LABELS:
+            raise ValueError(f"Duplicate ID or invalid label in {p}: {key!r}")
+        gold[key] = {"label": row["label"], "task_family": row["task_family"]}
+    return gold
+
+
+def load_split(public_path, gold_path):
+    items, gold = load_public(public_path), load_gold(gold_path)
+    ids = {item["id"] for item in items}
+    if not items or len(ids) != len(items) or ids != set(gold):
+        raise ValueError("Expected unique, matching public and gold IDs on a non-empty split")
+    for item in items:
+        if gold[item["id"]]["task_family"] != item["task_family"]:
+            raise ValueError(f"Task family mismatch for {item['id']}")
+    return items, gold
+
+
+def load_examples(public_path, gold_path, n, evaluation):
+    """Join dev evidence to dev labels before sampling. Never sample the evaluation split."""
+    items, gold = load_split(public_path, gold_path)
+    if set(gold).intersection(evaluation):
+        raise ValueError("Few-shot examples overlap evaluation IDs")
+    if not 1 <= n <= len(items):
+        raise ValueError(f"Choose between 1 and {len(items)} few-shot examples")
+    random.Random(0).shuffle(items)
+    return [dict(item, label=gold[item["id"]]["label"]) for item in items[:n]]
 
 
 def build_prompt(item, shots=()):
@@ -180,32 +204,39 @@ def main():
     ap.add_argument("--model", required=True,
                     help="majority | random | anthropic:<id> | openai:<id> | hf:<path>")
     ap.add_argument("--fewshot", type=int, default=0)
-    ap.add_argument("--dev", default=None, help="dev_gold.jsonl for few-shot examples")
+    ap.add_argument("--dev", default=None, help="development labels, e.g. dev_gold_labels.jsonl")
+    ap.add_argument("--dev-public", help="defaults to dev_public.jsonl beside --dev")
     ap.add_argument("--out", default=None)
     ap.add_argument("--limit", type=int, default=0, help="evaluate only first N (smoke test)")
     a = ap.parse_args()
 
-    pub = load_public(a.public)
-    gold = load_gold(a.gold)
+    if a.limit < 0 or a.fewshot < 0:
+        ap.error("--fewshot and --limit must be non-negative")
+    if a.fewshot and not a.dev:
+        ap.error("--fewshot requires --dev with development labels")
+    if a.out and Path(a.out).exists():
+        ap.error("--out requires a new file")
+    try:
+        pub, gold = load_split(a.public, a.gold)
+        shots = ()
+        if a.fewshot:
+            dev_public = a.dev_public or Path(a.dev).with_name("dev_public.jsonl")
+            shots = load_examples(dev_public, a.dev, a.fewshot, gold)
+    except (OSError, KeyError, ValueError, TypeError) as exc:
+        ap.error(str(exc))
     if a.limit:
         pub = pub[:a.limit]
-    shots = ()
-    if a.fewshot and a.dev:
-        dev = [json.loads(l) for l in open(a.dev) if l.strip()]
-        rng = random.Random(0); rng.shuffle(dev)
-        shots = dev[:a.fewshot]
     model_fn = make_model_fn(a.model)
 
     rows = []
-    for i, item in enumerate(pub, 1):
+    for item in pub:
         gl = gold[item["id"]]
         raw = model_fn(build_prompt(item, shots))
         rows.append((gl["label"], parse_label(raw), gl["task_family"]))
-        if a.model in ("majority", "random") and False:
-            pass
     res = report(a.model, rows)
     if a.out:
-        json.dump(res, open(a.out, "w"), indent=2)
+        with open(a.out, "x", encoding="utf-8") as out:
+            json.dump(res, out, indent=2)
         print(f"\nsaved -> {a.out}")
 
 

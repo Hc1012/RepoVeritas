@@ -1,18 +1,32 @@
 # RepoVeritas
 
-**A three-way code-grounding benchmark: can a model tell when the evidence isn't enough?**
+**Joseph Chames** · Code verification · 294 labelled Python examples
 
-RepoVeritas is "FEVER for code." Each item pairs a natural-language **claim** about a piece of code with the **visible code evidence**, and asks for one of three labels:
+Can a model recognise when the visible code leaves a question open? A model that always says *supported* gets **133 of 207** test items right. It misses all **44** cases where the evidence is insufficient.
 
-- **supported** — the visible code establishes the claim is true
-- **contradicted** — the visible code establishes the claim is false
-- **insufficient** — the visible code is on-topic but doesn't contain enough to decide
+[Dataset card](RepoVeritas_dataset_card.md) · [Results and limitations](RepoVeritas_results.md) · [Scoring script](score_predictions.py)
 
-The **`insufficient` (abstention) class is the contribution.** Most code-understanding benchmarks are true/false; RepoVeritas makes *recognizing when the visible evidence does not settle the claim* a first-class, separately-scored capability — on real Python.
+## Try it locally
 
-## Why it matters — the headline result
+Use Python 3.10 or later from the repository root. The scorer only needs the standard library.
 
-Models are far better at **confirming** claims than at **recognizing insufficient evidence**, and the gap is **task-intrinsic, not a small-model artifact.**
+```sh
+python score_predictions.py
+```
+
+This runs the majority baseline. Expect accuracy **0.643**, macro-F1 **0.261** and insufficient-F1 **0.000**. The confusion matrix shows where those 44 claims went.
+
+## What counts as evidence?
+
+Each example pairs a claim with a function body or a diff. The label depends only on what a reviewer can see in that excerpt.
+
+- **Supported** means the visible evidence establishes the claim.
+- **Contradicted** means the evidence rules it out.
+- **Insufficient** means the evidence is relevant but leaves the answer open.
+
+For example, suppose a function returns `normalise(name)`. A claim that it calls `normalise` is supported. A claim that it returns a fixed literal without calling anything is contradicted. Whether it removes accents is insufficiently evidenced without the helper implementation. This is an illustrative example outside the dataset.
+
+## Selected test results
 
 | model | accuracy | insufficient-F1 | supported-F1 |
 |---|---|---|---|
@@ -21,12 +35,7 @@ Models are far better at **confirming** claims than at **recognizing insufficien
 | Qwen2.5-7B | 0.647 | 0.438 | 0.783 |
 | **Claude Opus 4.8** | 0.860 | **0.657** | 0.923 |
 
-Two findings:
-
-1. **Accuracy is a trap.** Qwen2.5-0.5B and Qwen2.5-7B post *the same accuracy* (~0.64), yet the 0.5B scores 0.000 insufficient-F1 (it's the majority-class baseline in disguise) and the 7B scores 0.438. Accuracy hides the abstention failure — and across the sweep it actually *inverts* the true ranking of the models.
-2. **The gap survives at the frontier.** Claude Opus 4.8 nearly solves the supported (0.923) and contradicted (0.817) classes but reaches only **0.657** on insufficient, recovering just 52% of insufficient items — it issues a verdict on the rest. Recognizing when code evidence *doesn't decide* a claim is the capability that does not fall to scale.
-
-Full analysis in [`RepoVeritas_results.md`](RepoVeritas_results.md).
+The two Qwen models have similar accuracy. Their ability to recognise insufficient evidence differs sharply. In the recorded Opus run, 23 of 44 insufficient cases were recognised and 21 received a definite verdict. These comparisons apply to the tested models, split and prompt.
 
 ## The dataset
 
@@ -45,33 +54,38 @@ Evidence-bound split into `dev` (87) and `test` (207). Sources: CodeSearchNet (d
 
 ## Reliability
 
-Inter-rater agreement on a 60-item blind, evidence-deduplicated slice labeled by an independent second rater:
+An independent second rater labelled a blind, evidence-deduplicated slice of 60 items. The raters agreed on 52. Cohen’s κ was 0.800 overall and 0.775 for insufficient versus the other two labels. The slice was stratified by task and label. It does not give a second judgement on every item.
 
-- **Overall Cohen's κ = 0.800**
-- **insufficient-vs-rest κ = 0.775** — the abstention class is *reliably annotatable*, not subjective noise
-- raw agreement 0.867 (52/60)
+## Score your own model
 
-## Evaluating a model
+1. Use [dev inputs](dev_public.jsonl) to design your prompt. Keep gold labels away from the model. Freeze the setup before looking at test results.
+2. Run your model on the [test inputs](test_public.jsonl). Save one JSON object per line with exactly two fields, `id` and `label`. For example, the following shows the file format with an arbitrary prediction.
 
-Inputs are in `test_public.jsonl` / `dev_public.jsonl` (`id`, `task_family`, `claim`, `evidence_spans`). Answer labels are in `test_gold_labels.jsonl` / `dev_gold_labels.jsonl` (`public_id`, `task_family`, `label`). The evaluation harness prompts the model with the claim + code and scores against the labels:
-
-```bash
-# open model
-python baseline_eval.py \
-  --public test_public.jsonl \
-  --gold   test_gold_labels.jsonl \
-  --model  hf:Qwen/Qwen2.5-7B-Instruct
-
-# frontier model (needs an API key)
-python baseline_eval.py \
-  --public test_public.jsonl \
-  --gold   test_gold_labels.jsonl \
-  --model  anthropic:claude-opus-4-8
+```json
+{"id":"rv_test_000001","label":"supported"}
 ```
 
-It reports per-class P/R/F1, macro-F1, the headline **insufficient-F1**, a confusion matrix, and a per-family breakdown. The two notebooks reproduce the open-model sweep and the frontier datapoint end-to-end.
+3. Include every ID in the chosen split exactly once, in any order. Use `supported`, `contradicted` or `insufficient`. Use JSON `null` for a failed parse. It counts as an error. Missing rows, duplicates and unknown IDs or labels stop scoring.
+4. Run one of these commands. The optional JSON summary must use a new filename.
 
-**Report `insufficient-F1` (and macro-F1), not accuracy** — accuracy is dominated by the supported-heavy class balance and, as shown above, misranks models.
+```sh
+python score_predictions.py --split test --predictions predictions.jsonl --out metrics.json
+python score_predictions.py --split dev --predictions dev_predictions.jsonl
+```
+
+Report insufficient-F1 alongside macro-F1, per-class scores, sample size and unparseable count. A null output is a format failure. Predicting *insufficient* is a substantive classification.
+
+### Run the model harness
+
+[baseline_eval.py](baseline_eval.py) builds prompts, parses responses and scores against `*_gold_labels.jsonl`. These examples are offline. The second checks the few-shot input path with four development examples. The random predictor ignores prompt content.
+
+```sh
+python baseline_eval.py --public test_public.jsonl --gold test_gold_labels.jsonl --model random
+python baseline_eval.py --public test_public.jsonl --gold test_gold_labels.jsonl --model majority --fewshot 4 --dev dev_gold_labels.jsonl --dev-public dev_public.jsonl --limit 5
+python -m unittest test_evaluation
+```
+
+To generate responses, replace `majority` with `hf:<model>`, `openai:<model>` or `anthropic:<model>` and install the matching libraries. Hosted calls send the prompt to that provider and may cost money. Start with `--limit 5` to check the format. The published comparison used zero examples and the full test split. The notebooks document the original runs, including generation settings that can differ from the generic adapters.
 
 ## Repository contents
 
@@ -81,7 +95,8 @@ It reports per-class P/R/F1, macro-F1, the headline **insufficient-F1**, a confu
 | `test_gold_labels.jsonl`, `dev_gold_labels.jsonl` | answer labels (`label` only; provenance withheld) |
 | `rejects_audit.jsonl` | 84 excluded out-of-scope items (transparency) |
 | `export_manifest.json` | provenance: input SHA256, seed, split/label counts |
-| `baseline_eval.py` | evaluation harness |
+| `baseline_eval.py` | prompt and model harness |
+| `score_predictions.py`, `test_evaluation.py` | offline scoring and regression tests |
 | `repoveritas_baseline_sweep.ipynb`, `repoveritas_frontier_eval.ipynb` | reproducibility notebooks |
 | `kappa_slice.py`, `rater_label.py`, `RepoVeritas_rater_packet.md` | reliability + annotation methodology |
 | `RepoVeritas_dataset_card.md` | full dataset card |
@@ -91,7 +106,7 @@ To keep the benchmark sound, item provenance (rationale, mutation metadata, and 
 
 ## Limitations
 
-Python-only; supported-heavy class balance (64/21/14, disclosed); the contradicted class is mostly mutation-constructed (disclosed); single primary annotator with independent inter-rater validation. See the dataset card for the complete list.
+The dataset covers Python only. Supported examples make up 189 of 294 items. Of 42 contradicted claims, 36 came from deliberately altering an original claim. One person labelled the full set. Public labels also make contamination possible in future evaluations.
 
 ## Related work
 
@@ -104,7 +119,7 @@ RepoVeritas relates to recent work on sufficiency verification in LLM grounding 
   title  = {RepoVeritas: A Three-Way Code-Grounding Benchmark with an Abstention Class},
   author = {Joseph Chames},
   year   = {2026},
-  url    = {https://github.com/Hc1012/repoveritas}
+  url    = {https://github.com/Hc1012/RepoVeritas}
 }
 ```
 
