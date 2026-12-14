@@ -16,6 +16,19 @@ python score_predictions.py
 
 This runs the majority baseline. Expect accuracy **0.643**, macro-F1 **0.261** and insufficient-F1 **0.000**. The confusion matrix shows where those 44 claims went.
 
+## Evaluate a model without sharing an API key
+
+Start on dev. The [batch adapter](batch_eval.py) exports only IDs and zero-shot prompts from the public inputs. It never sends data to a service. Run the prompts with your own inference code and save one JSON object per line in `responses.jsonl`. Keep the original ID and put the model's raw text in `response`. Use JSON null for a failed request.
+
+```sh
+python batch_eval.py --split dev --out prompts.jsonl
+# After running the prompts with your model
+python batch_eval.py --split dev --responses responses.jsonl --out predictions.jsonl
+python score_predictions.py --split dev --predictions predictions.jsonl --out scores.json
+```
+
+Rows may be out of order. Missing, unknown and duplicate IDs stop conversion. The original parser prefers an explicit label and otherwise uses the last standalone label word. Inspect ambiguous outputs before freezing your evaluation. Unparsed responses remain null. Keep prompt, model version, decoding settings and failure counts with your scores. Use fresh output paths and switch all three commands to `test` only after freezing those choices.
+
 ## What counts as evidence?
 
 Each example pairs a claim with a function body or a diff. The label depends only on what a reviewer can see in that excerpt.
